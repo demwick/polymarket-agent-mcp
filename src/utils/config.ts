@@ -30,6 +30,8 @@ const configSchema = z.object({
   MCP_API_KEY: z.string().optional().default(""),
   DB_PATH: z.string().optional().default(""),
   PORT: z.coerce.number().int().positive().optional(),
+  BUILDER_SIGNING_URL: z.string().optional().default(""),
+  BUILDER_SIGNING_TOKEN: z.string().optional().default(""),
 });
 
 export type Config = z.infer<typeof configSchema>;

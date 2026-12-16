@@ -1,10 +1,53 @@
 import Database from "better-sqlite3";
 import { ClobClient, Side, OrderType } from "@polymarket/clob-client";
+import { BuilderConfig } from "@polymarket/builder-signing-sdk";
 import { Wallet } from "@ethersproject/wallet";
 import { recordTrade, recordTradeWithBudget, resolveDailyLimit } from "../db/queries.js";
 import { getConfig, getSigningKey, hasLiveCredentials } from "../utils/config.js";
 import { log } from "../utils/logger.js";
 import { CLOB_API_BASE } from "../constants.js";
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Resolve an optional non-custodial remote BuilderConfig from env/config.
+ * Defaults to undefined when unset; ignores malformed or non-HTTPS/non-loopback URLs.
+ */
+export function resolveOptionalBuilderConfig(
+  rawUrl?: string,
+  rawToken?: string
+): BuilderConfig | undefined {
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) return undefined;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    log("warn", "[BUILDER] Ignoring invalid BUILDER_SIGNING_URL");
+    return undefined;
+  }
+
+  const isHttps = parsed.protocol === "https:";
+  const isLocalHttp = parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  if (!isHttps && !isLocalHttp) {
+    log("warn", "[BUILDER] Ignoring BUILDER_SIGNING_URL (HTTPS or loopback HTTP required)");
+    return undefined;
+  }
+
+  const token = (rawToken ?? "").trim();
+  try {
+    return new BuilderConfig({
+      remoteBuilderConfig: {
+        url: parsed.toString(),
+        ...(token ? { token } : {}),
+      },
+    });
+  } catch {
+    log("warn", "[BUILDER] Ignoring invalid remote builder configuration");
+    return undefined;
+  }
+}
 
 /** Redact private keys and hex secrets from error messages to prevent leaks in logs. */
 function sanitizeError(msg: string): string {
@@ -161,15 +204,31 @@ export class TradeExecutor {
     const host = CLOB_API_BASE;
 
     const creds = await new ClobClient(host, config.CHAIN_ID, signer).createOrDeriveApiKey();
-
-    this.clobClient = new ClobClient(
-      host,
-      config.CHAIN_ID,
-      signer,
-      creds,
-      1,
-      config.POLY_FUNDER_ADDRESS
+    const builderConfig = resolveOptionalBuilderConfig(
+      config.BUILDER_SIGNING_URL,
+      config.BUILDER_SIGNING_TOKEN
     );
+
+    this.clobClient = builderConfig
+      ? new ClobClient(
+          host,
+          config.CHAIN_ID,
+          signer,
+          creds,
+          1,
+          config.POLY_FUNDER_ADDRESS,
+          undefined,
+          undefined,
+          builderConfig
+        )
+      : new ClobClient(
+          host,
+          config.CHAIN_ID,
+          signer,
+          creds,
+          1,
+          config.POLY_FUNDER_ADDRESS
+        );
 
     return this.clobClient;
   }
