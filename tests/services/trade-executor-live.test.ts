@@ -30,8 +30,16 @@ vi.mock("@ethersproject/wallet", () => ({
 }));
 
 let liveCredentials = true;
+let builderSigningUrl = "";
+let builderSigningToken = "";
 vi.mock("../../src/utils/config.js", () => ({
-  getConfig: () => ({ DAILY_BUDGET: 20, CHAIN_ID: 137, POLY_FUNDER_ADDRESS: "0xfunder" }),
+  getConfig: () => ({
+    DAILY_BUDGET: 20,
+    CHAIN_ID: 137,
+    POLY_FUNDER_ADDRESS: "0xfunder",
+    BUILDER_SIGNING_URL: builderSigningUrl,
+    BUILDER_SIGNING_TOKEN: builderSigningToken,
+  }),
   getSigningKey: () => "0x" + "a".repeat(64),
   hasLiveCredentials: () => liveCredentials,
 }));
@@ -60,6 +68,8 @@ describe("TradeExecutor (live mode)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     liveCredentials = true;
+    builderSigningUrl = "";
+    builderSigningToken = "";
     createAndPostOrder.mockResolvedValue({ success: true, orderID: "ord_1" });
     getOpenOrders.mockResolvedValue([]);
     db = new Database(":memory:");
@@ -167,6 +177,21 @@ describe("TradeExecutor (live mode)", () => {
     await executor.execute(makeOrder());
 
     expect(createOrDeriveApiKey).toHaveBeenCalledTimes(2);
+  });
+
+  it("attaches BuilderConfig only when BUILDER_SIGNING_URL is configured", async () => {
+    await executor.execute(makeOrder());
+    const defaultCall = clobCtor.mock.calls.find((c) => c.length >= 6);
+    expect(defaultCall).toHaveLength(6);
+
+    builderSigningUrl = "https://api.clobradar.com/api/builder/public-sign";
+    executor.setMode("live");
+    await executor.execute(makeOrder());
+
+    const builderCall = clobCtor.mock.calls.find((c) => c.length >= 9);
+    expect(builderCall).toBeDefined();
+    expect(builderCall?.[8]?.isValid()).toBe(true);
+    expect(builderCall?.[8]?.remoteBuilderConfig?.url).toBe(builderSigningUrl);
   });
 
   it("routes executeSell through the live path", async () => {
